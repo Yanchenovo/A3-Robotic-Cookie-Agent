@@ -28,3 +28,6 @@ lora/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Only the deployed adapter is distributed.
+!adapters/sft549/adapter_model.safetensors

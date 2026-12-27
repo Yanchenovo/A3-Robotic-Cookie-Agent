@@ -2,7 +2,9 @@
 
 这是**南方科技大学（SUSTech）AI305 课程第 8 组的期末项目**。我们在 MuJoCo 中研究双臂机器人如何分批将饼干装入指定的目标盒。面对缺列、倾斜、预填充和双目标盒等布局，机器人需要判断每批搬多少块、放到哪里，以及什么时候该换个视角再看。
 
-本仓库是 **A25 控制器的源码发布版**，由本仓库作者与 [@Zhengzihui409](https://github.com/Zhengzihui409) 共同开发。项目从 [早期在线 Qwen 方案](https://github.com/Zhengzihui409/a3-qwen-cookie-agent) 迭代而来，保留规则、在线模型和本地模型三种决策入口。A3 是双臂平台，当前方案主要使用左臂抓放。
+[英文报告](docs/report.pdf) · [微调参数](adapters/sft549/) · [逐局得分](docs/a25-default.csv) · [效率对照](docs/efficiency.csv)
+
+本仓库是 **A25 控制器与本地决策模型的发布版**，由本仓库作者与 [@Zhengzihui409](https://github.com/Zhengzihui409) 共同开发。项目从 [早期在线 Qwen 方案](https://github.com/Zhengzihui409/a3-qwen-cookie-agent) 迭代而来，保留规则、在线模型和本地模型三种决策入口。A3 是双臂平台，当前方案主要使用左臂抓放。
 
 **项目后期的模型推理全部在本地完成。** 最终 A25 方案将经过 LoRA 微调的 Qwen3-4B-Instruct-2507 部署在运行仿真的工作站上。每轮决策时，控制器将最新观测整理成结构化状态和候选动作，模型在本地 GPU 上实时推理，无需联网调用云端 API。几何控制器负责动作复检、轨迹规划和异常恢复。仓库保留纯规则模式用于对照，也保留早期云端接口供复现。
 
@@ -37,16 +39,21 @@ python run.py --mode rule --task two-boxes --seed 0 --output runs/dual-0
 
 ### 本地微调模型
 
-需要支持 BF16 的 CUDA 环境、与驱动匹配的 PyTorch、Qwen3-4B-Instruct-2507 基座及匹配的 PEFT LoRA 适配器。请自行准备权重。代码仅加载本地文件，仓库不含训练数据、权重或训练流水线。
+仓库附带 **SFT-549 LoRA**（约 12 MB）。刘思哲用 549 条示范微调了 Qwen3-4B-Instruct-2507 的 `q_proj` 和 `v_proj`，设置 rank 8、alpha 16、dropout 0.05。部署的是第 2 轮权重。固定验证集上，模型与专家选择一致 61/67 次，输出合法 67/67 次。这两个指标衡量单次选择，整局结果见下表。训练方法详见[报告](docs/report.pdf)表 II，仓库未提供原始训练集和完整训练流水线。
+
+先完成上面的仿真器安装。使用支持 BF16 的 NVIDIA GPU，安装与驱动匹配的 PyTorch（工作站为 2.10.0+cu128）。以下操作下载约 8 GB 的指定版本基座，若已备好可直接设置 `A3_BASE_MODEL` 并跳过下载。
 
 ```bash
-python -m pip install torch 'transformers>=4.56,<5' peft accelerate
-export A3_BASE_MODEL=/path/to/Qwen3-4B-Instruct-2507
-export A3_LORA=/path/to/lora
+python -m pip install -r requirements-local.txt
+export A3_BASE_MODEL="$PWD/weights/Qwen3-4B-Instruct-2507"
+export A3_LORA="$PWD/adapters/sft549"
+python tools/verify_release.py --download
 python run.py --mode local --task two-boxes --seed 0 --output runs/model-0
 ```
 
-逐轮选择记录在 `batch_decisions.jsonl`。仅有基座无法复现微调模型的成绩。
+下载后可断网。用 `python tools/verify_release.py --base` 离线核对基座和发布文件。只检查适配器、论文与数据表时运行 `python tools/verify_release.py`，仅需 Python 3.12 标准库。指定其他适配器时以 `A3_LORA` 为准，未设置时先查旧目录 `weights/lora`，再查随库附带的 SFT-549。校验脚本始终检查随库适配器。
+
+逐轮记录在 `batch_decisions.jsonl`。检查 `decision_source` 可区分模型选择和规则回退。模型只读取结构化文本，每次返回一个候选 ID。
 
 ### 云端模型（早期方案，可选）
 
@@ -64,6 +71,22 @@ python run.py --mode local --task two-boxes --seed 0 --output runs/model-0
 | 额外双盒验证成功局数 | 6/10 | 7/10 |
 
 默认双盒种子 0 和 4 各补回 10 分。额外双盒种子 2512210 至 2512219 中，一局改善，九局持平。额外样本参与过版本选择，不能据此推断所有未知布局的表现。以上数据不代表规则模式或本发布包的独立复测结果。
+
+### 本地模型的开销
+
+在相同任务、配置和种子上配对运行 10 组实验。三组受干扰的实验已成对重测。[逐局记录](docs/efficiency.csv)只包含最终采用的 20 次运行，详见论文表 VIII。
+
+| 指标 | 规则 | 本地 SFT-549 |
+| --- | ---: | ---: |
+| 严格成功 | 10/10 | 10/10 |
+| 总分 | 143/143 | 143/143 |
+| 平均单局进程耗时 | 361.16 s | 383.28 s |
+| 每局采样峰值显存的平均值 | 0.23 GiB | 8.57 GiB |
+| 平均单局 GPU 板卡能耗估计 | 1.32 Wh | 2.64 Wh |
+
+这组实验中本地推理增加约 6.1% 的平均进程耗时，未观察到得分提升。能耗按整板平均功率乘进程时间估算，包含仿真渲染开销。
+
+**复现说明。** [默认套件记录](docs/a25-default.csv)来自冻结版的 140 局仿真。后续在 Pro 5000 上抽取同一组 60 个历史状态离线回放，提交包和原冻结目录各有 41 次模型输出合法，最终选择各有 22 次与历史选择一致。原实验记录为 60/60 一致。差异原因待查，回放只检查决策层，未重跑全套仿真。文件校验通过只能确认权重和记录一致。
 
 ## 下一步优化方向
 

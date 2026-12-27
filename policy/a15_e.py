@@ -16,7 +16,9 @@ def make_select():
     from peft import PeftModel
     root = Path(__file__).resolve().parents[1]
     base = Path(os.getenv("A3_BASE_MODEL", root / "weights" / "Qwen3-4B-Instruct-2507")).expanduser()
-    adapter = Path(os.getenv("A3_LORA", root / "weights" / "lora")).expanduser()
+    legacy = root / "weights" / "lora"
+    default = legacy if (legacy / "adapter_config.json").is_file() else root / "adapters" / "sft549"
+    adapter = Path(os.getenv("A3_LORA", default)).expanduser()
     if not (base / "config.json").is_file() or not (adapter / "adapter_config.json").is_file():
         raise FileNotFoundError("Set A3_BASE_MODEL and A3_LORA as described in README.md")
     dev='cuda:'+os.getenv('A15_GPU','0')

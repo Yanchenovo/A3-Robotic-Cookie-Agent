@@ -1,0 +1,7 @@
+adapters/sft549/adapter_config.json -text
+adapters/sft549/adapter_model.safetensors -text
+docs/report.pdf -text
+docs/efficiency.csv -text
+docs/a25-default.csv -text
+docs/base.sha256 -text
+docs/release.sha256 text eol=lf
